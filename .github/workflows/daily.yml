@@ -1,0 +1,61 @@
+name: 每日收盘后自动更新行情数据
+
+on:
+  schedule:
+    # GitHub Actions 的 cron 一律按 UTC 解析；北京时间 = UTC + 8。
+    # A 股 15:00 收盘，这里改成收盘后 5 分钟：
+    #   北京 15:05 = UTC 07:05  → 主跑（收盘价已定稿）
+    #   北京 15:35 = UTC 07:35  → 兜底重跑（首次若行情源未定稿 / 网络抖动 / Actions 排队超时）
+    # 周一至周五；节假日由脚本内交易日历 + 行情日期探针复核，不会误写。
+    # 想要 15:00 整就把第一行改成：cron: '0 7 * * 1-5'
+    - cron: '5 7 * * 1-5'
+    - cron: '35 7 * * 1-5'
+  workflow_dispatch:
+
+# 两次定时任务若排队撞车，串行执行，避免同时 push 冲突
+concurrency:
+  group: jiumen-daily-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安装可选主源
+        run: pip install -r requirements.txt || echo "akshare 安装失败，将自动使用零依赖腾讯源"
+
+      - name: 拉取最新收盘快照并判定涨停
+        # 取不到数据（休市 / 接口异常）时不报错，保持原数据不变
+        run: python update.py || echo "本次无新增交易日或行情源不可用，保持原数据"
+
+      - name: 重算七板梯队
+        run: python rebuild_board7.py || echo "梯队沿用上次结果"
+
+      - name: 生成前端数据包
+        run: python make_bundle.py
+
+      - name: 更新市场情绪 / 量能 / 综合强度
+        # 同源腾讯收盘快照，追加当日一行并刷新量能变化与强度；未收盘自动跳过
+        run: python update_ext.py || echo "本次未产生扩展数据更新，保持原数据"
+
+      - name: 提交更新
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "数据无变化，跳过提交"
+          else
+            git commit -m "data: 自动更新 $(date -u +%F)"
+            git push
+          fi
