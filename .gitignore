@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+data/update.log
+data/update.lock
+data/*.tmp
