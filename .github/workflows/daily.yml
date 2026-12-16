@@ -48,6 +48,14 @@ jobs:
         # 同源腾讯收盘快照，追加当日一行并刷新量能变化与强度；未收盘自动跳过
         run: python update_ext.py || echo "本次未产生扩展数据更新，保持原数据"
 
+      - name: 更新资金流重点票池当日分档净额
+        # 生成 data/ext_fund.json；多源降级，全失败则跳过不写空值
+        run: python update_fund.py || echo "本次资金流源不可用，保持原增量"
+
+      - name: 滚动更新近5个交易日分时衍生指标
+        # 生成 data/ext_minute.json；腾讯5分钟K线，覆盖不足或未定稿则跳过
+        run: python update_minute.py || echo "本次分时源不可用，保持原增量"
+
       - name: 提交更新
         run: |
           git config user.name "github-actions[bot]"
