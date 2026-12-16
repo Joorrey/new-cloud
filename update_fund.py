@@ -2,16 +2,21 @@
 # -*- coding: utf-8 -*-
 """每日盘后生成 data/ext_fund.json：资金流重点票池当日分档净额增量。
 
-与内嵌扩展库 F[code] 完全同字段、同单位（元）：
+与内嵌扩展库 F[code] 完全同字段、同单位（元）、**同口径（westock fund flow）**：
   [date, 主力净, 超大单, 大单, 中单, 小单, 主力流入, 主力流出, 收盘价]
-前端表格只展示前 5 档净额 + 收盘价；「主力流入/流出」公开源无对应字段，填 0。
 
-分档资金流没有浏览器可直连的公开 CORS 接口，故由本脚本在 GitHub Actions
-收盘后生成文件，前端 ext.html 自动从同源 data/ 或已配置的 Pages 地址拉取：
-  · 源1 westock fund flow（本机装有 CLI 时优先，字段最全）
-  · 源2 东方财富 ulist 批量净额接口（零依赖，Actions 境外主机通常可达）
-  · 收盘价用腾讯批量快照 last 兜底
-收盘闸门、幂等、原子写入、全源失败静默跳过（不写空值），与 update_ext.py 同款。
+【口径硬约束】只有 westock fund flow 与内嵌 5 档净额同口径。实测东方财富
+ulist 在本环境 502/403、新浪 qsfx_zjlrqs 虽可达但 netamount/r0_net 与
+westock MainNetFlow 数值与符号都不一致，不能混入同一张表。因此本脚本
+**默认只接受同口径源**，找不到就明确跳过并打印原因，绝不写异口径或空值。
+
+同口径源查找顺序：
+  1. 仓库内 bin/westock（静态 x86-64 Linux ELF，Actions ubuntu-latest 可直接执行）
+  2. 系统 PATH 中的 westock（本机 / 沙盒）
+  3. 都没有 → 跳过，日志给出解决指引
+
+收盘闸门、幂等、原子写入、覆盖不足跳过，与 update_ext.py 同款。
+前端 ext.html 自动从同源 data/ 或已配置 Pages 地址拉取本文件并校验 source。
 
 用法：python update_fund.py [--force]
 """
@@ -76,22 +81,36 @@ def eastmoney(codes, day):
     return out, failed
 
 
+def westock_exe():
+    """优先用仓库内 bin/westock（Actions 可执行），否则用系统 PATH。"""
+    p = os.path.join(HERE, 'bin', 'westock')
+    if os.path.isfile(p):
+        try:
+            os.chmod(p, 0o755)
+        except Exception:
+            pass
+        return p
+    return shutil.which('westock')
+
+
 def westock_cli(codes, day):
-    """本机装有 westock CLI 时用它（字段最全，含主力流入/流出）。"""
-    exe = shutil.which('westock')
+    """唯一同口径源：westock fund flow（含 5 档净额 + 主力流入/流出 + 收盘价）。"""
+    exe = westock_exe()
     if not exe:
         return {}, -1
     out = {}
     F = ['MainNetFlow', 'JumboNetFlow', 'BlockNetFlow', 'MidNetFlow',
          'SmallNetFlow', 'MainInFlow', 'MainOutFlow', 'ClosePrice']
-    try:
-        for i in range(0, len(codes), 20):
-            b = codes[i:i + 20]
+    bs = [codes[i:i + 20] for i in range(0, len(codes), 20)]
+
+    def one(b):
+        try:
             r = subprocess.run([exe, 'fund', 'flow', ','.join(b), '--start', day,
                                 '--end', day, '--raw'], capture_output=True, text=True, timeout=90)
             if r.returncode != 0:
-                continue
+                return {}
             j = json.loads(r.stdout or '{}')
+            o = {}
             for e in ((j or {}).get('data') or []):
                 c = ((e or {}).get('data') or {}).get('code')
                 if c not in b:
@@ -99,7 +118,14 @@ def westock_cli(codes, day):
                 for x in (((e or {}).get('data') or {}).get('data') or []):
                     if (x.get('date') or x.get('EndDate')) != day:
                         continue
-                    out[c] = [day] + [int(float(x.get(f) or 0)) for f in F]
+                    o[c] = [day] + [int(float(x.get(f) or 0)) for f in F]
+            return o
+        except Exception:
+            return {}
+    try:
+        with __import__('concurrent.futures', fromlist=['ThreadPoolExecutor']).ThreadPoolExecutor(max_workers=8) as ex:
+            for r in ex.map(one, bs):
+                out.update(r)
     except Exception as ex:
         log('westock CLI 源失败：%s' % ex)
     return out, 0
@@ -129,17 +155,19 @@ def main():
     if day < ext['end'] or (day == ext['end'] and not a.force):
         log('资金流数据已是最新（%s）' % ext['end'])
         return {'ok': True, 'reason': 'ALREADY_LATEST', 'day': ext['end']}
+    log('资金流增量落后：ext_fund.json 停在 %s，行情已到 %s' % (ext['end'], day))
 
-    # 2) 多源取数
-    rows, src, wfail = westock_cli(codes, day)
-    if len(rows) >= len(codes) * 0.5:
-        src = 'westock fund flow（本机 CLI）'
-    else:
-        rows, failed = eastmoney(codes, day)
-        src = '东方财富 ulist 分档净额（公开源）'
-        if len(rows) < len(codes) * 0.5:
-            log('跳过：资金流覆盖不足 %d/%d（失败批次 %d），不写脏数据' % (len(rows), len(codes), failed))
-            return {'ok': False, 'reason': 'COVERAGE_TOO_LOW'}
+    # 2) 只取同口径源；异口径（东财/新浪）数值与内嵌 MainNetFlow 不同，禁止混入
+    rows, _ = westock_cli(codes, day)
+    if not rows:
+        log('跳过：未找到同口径 westock 源（仓库 bin/westock 或系统 PATH 均无）。'
+            '东方财富/新浪为异口径，为保持历史一致性不写入。'
+            '解决：把 westock 静态二进制放到仓库 bin/ 目录，或本地生成 ext_fund.json 后上传。')
+        return {'ok': False, 'reason': 'NO_SAME_CALIBER_SOURCE'}
+    if len(rows) < len(codes) * 0.5:
+        log('跳过：同口径资金流覆盖不足 %d/%d，不写脏数据' % (len(rows), len(codes)))
+        return {'ok': False, 'reason': 'COVERAGE_TOO_LOW'}
+    src = 'westock fund flow（同口径）'
 
     # 3) 收盘价兜底（腾讯批量快照，与前端主源同源）
     miss = [c for c, r in rows.items() if not r[8]]
