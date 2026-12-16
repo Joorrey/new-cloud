@@ -207,7 +207,7 @@ function pgNote(){const m=D.meta;return '<div class="card"><h3>口径说明</h3>
  '⑤d2 <b>顶部截止各自标注，不是重复</b>：<b>明细快照</b>跟随<b>资金流明细</b>日更推进（内嵌定稿 '+esc(D.meta.end)+'，当前 '+esc(dlEnd())+'）；<b>跌停梯队</b>与<b>市场情绪</b>由腾讯批量快照每日追加；<b>分时指标</b>由腾讯 5 分钟 K 线直连每日滚动（当前 '+esc(MEND)+'，云端增量为备选）；状态条「情绪序列」= 市场情绪序列截止。分时只保留<b>近 5 个交易日</b>滚动窗口，历史逐分钟原始序列不可回溯。<br>'+
  '⑤d4 <b>跌停记录的「当日市场(涨停/跌停)」横线来源</b>：该列取市场情绪序列 MK（全A updown 口径），而 MK 只有近 '+MK.length+' 日（'+esc(MK[0][0])+' 起），2023-2025 的早期跌停段自然查不到 → 显示 <b>—</b>。现用<b>全历史每日家数</b>（core_data 涨停名单 + 本地 5578 池跌停名单）补齐这些早期日，补值带 <b>*</b> 并在悬停提示口径；两个口径范围不同会差 1~2 家（如 12-15 本地池跌停 50 / updown 49），不是数据缺失或重复。<br>'+
  '⑤d5 <b>分时衍生指标每日滚动（不依赖 GitHub 云端）</b>：<b>默认浏览器直连腾讯 5 分钟 K 线</b>（<code>ifzq.gtimg.cn/.../mkline?param=&lt;code&gt;,m5,,320</code>，CORS <code>*</code>、零依赖；920 只重点票逐票请求、16 并发），与主同步共用<b>同一收盘闸门</b>（行情时间戳 ≥ 收盘时刻才写入），按交易日分组算开/高/低/收、VWAP（5 分钟典型价成交量加权）、振幅、收盘位置、尾盘占比（最后 6 根≈30 分钟成交量占全日）；仅当日完整日（≥40 根）计入，覆盖 ≥50% 才写入，<b>只保留最近 5 个交易日</b>（新一日进、最老一日出）。顶部「分时指标」与卡片标题同步更新，增量存浏览器本地、刷新恢复，日志弹窗「同步分时指标」按钮可手动触发。<b>GitHub 云端 ext_minute.json 仅为备选</b>：腾讯直连覆盖不足或断网时，才从已配置 Pages 地址或同源目录拉取；本地 <code>file://</code> 打开、不填任何地址也能每日自动更新。<b>口径提示</b>：内嵌历史为逐分钟序列精算（bars≈267），每日增量为 5 分钟 K 线近似（每交易日 48 根），趋势一致但与精算值有小幅差异；所有源都不可用时保持内嵌快照并写明不可用。<br>'+
- '⑤d3 <b>资金流每日自动更新</b>：分档净额（主力/超大单/大单/中单/小单）没有浏览器可直连的公开 CORS 接口（腾讯 ff_ 资金流接口已下线、东方财富系接口在部分网络受限），因此走<b>增量文件通道</b>：云端 Actions 的 <b>update_fund.py</b> 每天收盘后生成 <code>data/ext_fund.json</code>（当日一行 × 资金流重点票池），本页在同步时自动从<b>已配置的 Pages 地址</b>或<b>同源 ./data/ext_fund.json</b> 拉取，合并进各股近60日序列、重算近60日主力净额并同步推进「明细快照 / 资金流明细」日期；增量存浏览器本地，刷新自动恢复。拉不到时保持内嵌快照、日志明确写「资金流增量不可用」，不会把空值写成当日净额。云端增量行的「主力流入 / 主力流出」两列源无对应字段填 0（表格不展示这两列），其余 5 档净额与收盘价均为实测值。<br>'+
+ '⑤d3 <b>资金流每日自动更新（同口径硬约束）</b>：分档净额（主力/超大单/大单/中单/小单）没有浏览器可直连的公开 CORS 接口（腾讯 ff_ 已下线；东财系在部分网络 502/403；新浪 qsfx_zjlrqs 虽可达但 netamount/r0_net 与 westock MainNetFlow 数值与符号都不一致）。<b>只有 westock fund flow 与内嵌 5 档净额同口径</b>，所以 <code>data/ext_fund.json</code> 必须由同口径源生成：云端 <b>update_fund.py</b> 依次找仓库 <code>bin/westock</code> → 系统 PATH；找不到就明确跳过、绝不写异口径或空值。本页同步时从已配置 Pages 地址或同源目录拉取，<b>先校验 source 含 westock/内嵌扩展库</b> 才合并进各股近60日序列、重算主力净额并推进「明细快照 / 资金流明细」日期；异口径直接跳过并写日志。若文件 end 落后于情绪序列，日志会写「资金流明细落后 N 个交易日」及解决指引。增量存浏览器本地、刷新自动恢复。<br>'+
  '⑤e <b>剔除 ST</b>：「跌停梯队」当日名单与「区间跌停次数 Top25」<b>各有一个独立开关</b>，按当前简称含 ST 判定（ST/*ST 共 190 只），勾选后分别过滤当页名单与榜单；基准不影响「个股扩展」页与历史判定，区间终点随跌停梯队日更滚动。<br>'+
  '⑥ 覆盖范围：'+esc(m.start)+' ~ '+esc(dlEnd())+'，'+TD.length+' 个交易日；跌停记录 '+m.dt_total+' 条；资金流重点票 '+m.fund_stocks+' 只（'+fundDayCount()+' 条明细）；分时重点票 '+m.minute_stocks+' 只。<br>'+
  '⑦ <b>不构成投资建议</b>；公开接口可能变更或延迟，以交易所官方为准。</div></div>';}
@@ -519,12 +519,24 @@ const JMExtSync=(function(){
       if(!r.ok)continue;const j=await r.json();
       if(!j||!j.end||!j.rows)continue;
       const day=j.end;
-      if(day<=FEND){if(manual)log('资金流数据已是最新（'+FEND+'）');await syncMinute(manual);return true;}
+      const src=String(j.source||'');
+      const same=/westock|内嵌扩展库/.test(src);
+      if(!same){
+        log('资金流增量口径不符（'+src+'）：与内嵌 5 档净额不同源，为保持历史一致性已跳过，不合并');
+        await syncMinute(manual);return false;}
+      if(day<=FEND){
+        const em=mkEnd();
+        const ia=TD.indexOf(FEND),ib=TD.indexOf(em),lag=(ia>=0&&ib>ia)?ib-ia:1;
+        if(day<em)log('资金流明细落后 '+lag+' 个交易日：云端 ext_fund.json 仍为 '+day
+          +'，情绪序列已到 '+em+'；该文件未生成当日同口径增量，明细快照日期保持 '+dlEnd()
+          +'。解决：在仓库放 bin/westock 让 Actions 产出同口径文件，或本地生成 ext_fund.json 后上传。');
+        else if(manual)log('资金流数据已是最新（'+FEND+'）');
+        await syncMinute(manual);return true;}
       const n=applyFundDay(day,j.rows);
       if(!n)continue;
       saveInc();
       log('资金流已补 '+day+'：'+n+' 只重点票（'+(state.cloudUrl&&u.indexOf(state.cloudUrl)===0?'云端自动更新包':'同源 data 目录')
-        +'）；明细快照日期同步至 '+dlEnd()+'，各股近60日主力净额已重算');
+        +'，'+src+'）；明细快照日期同步至 '+dlEnd()+'，各股近60日主力净额已重算');
       if(TAB==='stock'||TAB==='note')render();
       emit();await syncMinute(manual);return true;}catch(e){}}
     log('资金流增量不可用，保持内嵌快照（资金流明细 '+FEND+'）；分档净额需云端 update_fund.py 每日生成 ext_fund.json');
@@ -640,7 +652,7 @@ const JMExtSync=(function(){
          <span>间隔 <input id="saInt" type="number" min="5" max="240" value="${state.intervalMin}" style="width:56px"> 分钟</span>
          <span>收盘时刻 <input id="saClose" value="${esc(state.closeAfter)}" maxlength="6" style="width:78px"> （HHMMSS）</span></div>
        <div class="btnrow"><button onclick="JMExtSync.saveSettings()">保存设置</button></div>
-       <div class="tiny">页面打开 1 秒后自动检查；从后台切回前台也会检查；页面常驻时按上方间隔轮询。<b>行情时间戳早于「收盘时刻」一律跳过写入</b>，绝不会把盘中价当收盘价。默认数据源是腾讯行情批量快照，与「九门复盘_独立版_电脑」完全同源同口径。<b>运行状态「数据截止」与顶部「明细快照」同步，跟随资金流明细日更推进</b>（内嵌定稿 '+esc(D.meta.end)+'，当前 '+esc(dlEnd())+'）；跌停梯队与市场情绪由批量快照每日追加，各自截止见顶部与状态条。分时衍生指标默认<b>浏览器直连腾讯 5 分钟 K 线</b>自己算、每日滚动近 5 个交易日（当前截至 '+esc(MEND)+'），顶部「分时指标」同步推进；<b>本地 file:// 打开、不填云端地址也能日更</b>，云端 ext_minute.json 只在直连不可用时才作备选。逐分钟原始序列仍不可回溯。</div></div>
+       <div class="tiny">页面打开 1 秒后自动检查；从后台切回前台也会检查；页面常驻时按上方间隔轮询。<b>行情时间戳早于「收盘时刻」一律跳过写入</b>，绝不会把盘中价当收盘价。默认数据源是腾讯行情批量快照，与「九门复盘_独立版_电脑」完全同源同口径。<b>运行状态「数据截止」与顶部「明细快照」同步，跟随资金流明细日更推进</b>（内嵌定稿 '+esc(D.meta.end)+'，当前 '+esc(dlEnd())+'）；跌停梯队与市场情绪由批量快照每日追加，各自截止见顶部与状态条。分时衍生指标默认<b>浏览器直连腾讯 5 分钟 K 线</b>自己算、每日滚动近 5 个交易日（当前截至 '+esc(MEND)+'），顶部「分时指标」同步推进；<b>本地 file:// 打开、不填云端地址也能日更</b>，云端 ext_minute.json 只在直连不可用时才作备选。逐分钟原始序列仍不可回溯。<b>资金流是唯一例外</b>：分档净额只认 westock 同口径的 ext_fund.json；若顶部「资金流明细」落后于「市场情绪」，去同步日志看「资金流明细落后 N 个交易日」，说明云端增量没生成（通常是仓库缺 bin/westock 或 daily.yml 缺资金流步骤），不是前端故障。</div></div>
      <div class="block"><h4>云端自动更新包（备选 · 真·无人值守）</h4>
        <div class="rowline"><span>地址</span><b style="color:var(--yellow);word-break:break-all">${esc(state.cloudUrl||'未配置')}</b></div>
        <input id="saCloud" type="text" placeholder="https://你的用户名.github.io/仓库名" value="${esc(state.cloudUrl)}" style="width:100%;box-sizing:border-box">
