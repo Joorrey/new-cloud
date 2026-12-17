@@ -152,7 +152,28 @@ def main():
     if stime and len(stime) == 6 and stime < close_after:
         log('跳过：行情时间戳 %s 早于收盘时刻 %s（未收盘不写入）' % (stime, close_after))
         return {'ok': False, 'reason': 'NOT_CLOSED'}
-    if day < ext['end'] or (day == ext['end'] and not a.force):
+    if day == ext['end'] and not a.force:
+        # 同日精度自检：旧脚本把 westock 的 ClosePrice 整数化（9.48→9），
+        # 这里用腾讯收盘快照直接校准已落盘的同日行，不必重拉 920 只 westock 明细。
+        try:
+            snap, info = DS.fetch_tencent(list(ext['rows'].keys()), batch_size=400, workers=8, timeout=120)
+            fixed = 0
+            for c, r in snap.items():
+                row = ext['rows'].get(c)
+                if row and r.get('last') and abs(float(row[8] or 0) - float(r['last'])) > 0.005:
+                    row[8] = float(r['last'])
+                    fixed += 1
+            if fixed:
+                ext['generated'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+                atomic(EXT, ext)
+                log('已校准同日收盘价 %d/%d 只（腾讯收盘快照，两位小数）；generated 已更新，前端会自动重刷该日明细'
+                    % (fixed, len(ext['rows'])))
+            else:
+                log('资金流数据已是最新（%s）；收盘价精度自检通过（%d 只）' % (ext['end'], len(ext['rows'])))
+        except Exception as ex:
+            log('资金流数据已是最新（%s）；收盘价精度自检失败：%s' % (ext['end'], ex))
+        return {'ok': True, 'reason': 'ALREADY_LATEST', 'day': ext['end'], 'calibrated': True}
+    if day < ext['end']:
         log('资金流数据已是最新（%s）' % ext['end'])
         return {'ok': True, 'reason': 'ALREADY_LATEST', 'day': ext['end']}
     log('资金流增量落后：ext_fund.json 停在 %s，行情已到 %s' % (ext['end'], day))

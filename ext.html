@@ -307,7 +307,7 @@ const JMExtSync=(function(){
     if(n){MEND=payload.end;minuteInc={end:payload.end,feats:feats}}
     return n;}
   /* 资金流增量：{date:{code:row}}，row 与内嵌 F 同字段、单位元 */
-  let fundInc={}, fundNoCfgLogged=false;
+  let fundInc={}, fundNoCfgLogged=false, fundGen='';
   const FEND0=(function(){let e='';for(const c in F){const a=F[c]||[];if(a.length&&a[a.length-1][0]>e)e=a[a.length-1][0]}return e||D.meta.end})();
   function applyFundDay(day,rows){
     let n=0;
@@ -342,7 +342,7 @@ const JMExtSync=(function(){
     if(DT_DAY==null)DT_DAY=date;   /* 打开后默认看最新一天 */
   }
   function saveInc(){try{localStorage.setItem(INC,JSON.stringify(
-    {rows:MK.slice(-10),dt:dtInc,fund:fundInc,minute:minuteInc,
+    {rows:MK.slice(-10),dt:dtInc,fund:fundInc,minute:minuteInc,fundGen:fundGen,
      time:new Date().toISOString()}))}catch(e){}}
   function restore(){
     let n=0,cleaned=0,dn=0,fn=0,mn=0;
@@ -367,6 +367,7 @@ const JMExtSync=(function(){
       }
       if(dn)rebuildDtIndex();
     }
+    if(o&&o.fundGen)fundGen=o.fundGen;
     if(o&&o.fund){
       for(const d in o.fund){
         if(d>FEND0&&o.fund[d]){
@@ -525,6 +526,14 @@ const JMExtSync=(function(){
         log('资金流增量口径不符（'+src+'）：与内嵌 5 档净额不同源，为保持历史一致性已跳过，不合并');
         await syncMinute(manual);return false;}
       if(day<=FEND){
+        /* 同日重刷：云端文件被修正（如收盘价整数化→两位小数）时，用新 generated 覆盖本地已合并的旧行 */
+        if(day===FEND&&j.generated&&j.generated!==fundGen){
+          const k=applyFundDay(day,j.rows);
+          if(k){fundGen=j.generated;saveInc();
+            log('已重新校正同日资金流明细（'+day+'，'+k+' 只）：云端 ext_fund.json 更新于 '+j.generated
+              +'，收盘价与分档净额按最新文件重刷，各股近60日主力净额已重算');
+            if(TAB==='stock'||TAB==='note')render();emit();}
+          await syncMinute(manual);return true;}
         const em=mkEnd();
         const ia=TD.indexOf(FEND),ib=TD.indexOf(em),lag=(ia>=0&&ib>ia)?ib-ia:1;
         if(day<em)log('资金流明细落后 '+lag+' 个交易日：云端 ext_fund.json 仍为 '+day
@@ -534,6 +543,7 @@ const JMExtSync=(function(){
         await syncMinute(manual);return true;}
       const n=applyFundDay(day,j.rows);
       if(!n)continue;
+      fundGen=String(j.generated||'');
       saveInc();
       log('资金流已补 '+day+'：'+n+' 只重点票（'+(state.cloudUrl&&u.indexOf(state.cloudUrl)===0?'云端自动更新包':'同源 data 目录')
         +'，'+src+'）；明细快照日期同步至 '+dlEnd()+'，各股近60日主力净额已重算');
