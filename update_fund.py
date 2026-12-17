@@ -118,7 +118,7 @@ def westock_cli(codes, day):
                 for x in (((e or {}).get('data') or {}).get('data') or []):
                     if (x.get('date') or x.get('EndDate')) != day:
                         continue
-                    o[c] = [day] + [int(float(x.get(f) or 0)) for f in F]
+                    o[c] = [day] + [int(float(x.get(f) or 0)) for f in F[:-1]] + [round(float(x.get('ClosePrice') or 0), 2)]
             return o
         except Exception:
             return {}
@@ -170,16 +170,16 @@ def main():
     src = 'westock fund flow（同口径）'
 
     # 3) 收盘价兜底（腾讯批量快照，与前端主源同源）
-    miss = [c for c, r in rows.items() if not r[8]]
-    if miss:
-        try:
-            snap, info = DS.fetch_tencent(miss, batch_size=400, workers=8, timeout=120)
-            for c, r in snap.items():
-                if c in rows and r.get('last'):
-                    rows[c][8] = float(r['last'])
-            log('收盘价兜底 %d/%d 只' % (len(snap), len(miss)))
-        except Exception as ex:
-            log('收盘价兜底失败：%s' % ex)
+    # 收盘价一律以腾讯收盘快照校准（westock 的 ClosePrice 会被整数化，如 9.48→9）
+    try:
+        snap, info = DS.fetch_tencent(list(rows.keys()), batch_size=400, workers=8, timeout=120)
+        n = 0
+        for c, r in snap.items():
+            if c in rows and r.get('last'):
+                rows[c][8] = float(r['last']); n += 1
+        log('收盘价校准 %d/%d 只（腾讯收盘快照）' % (n, len(rows)))
+    except Exception as ex:
+        log('收盘价校准失败：%s' % ex)
 
     ext.update({'end': day, 'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
                 'source': src, 'rows': rows})
