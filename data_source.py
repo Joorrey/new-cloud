@@ -68,6 +68,8 @@ def _parse_tencent_line(line):
                'high': _num(f[33]), 'low': _num(f[34]), 'chg': _num(f[32]),
                'amount_wan': _num(f[37]) if len(f) > 37 else None,
                'ceiling': _num(f[47]) if len(f) > 47 else None,
+               'floor': _num(f[48]) if len(f) > 48 else None,
+               'name': f[1] if len(f) > 1 else '',
                'stamp': f[30] if len(f) > 30 else ''}
         if rec['last'] is None:
             return None

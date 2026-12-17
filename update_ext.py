@@ -46,39 +46,26 @@ def rates(code):
     return [0.10, 0.05]
 
 
-def is_zt(prev, last, high, chg, rs):
-    if last is None or high is None or abs(last - high) > 0.011:
+def is_zt(prev, last, high, chg, ceiling):
+    """收盘涨停：只用行情源官方涨停价 f[47]，不再推算理论价/给 5cm 档开口子。"""
+    if any(x is None for x in (prev, last, high, chg, ceiling)) or prev <= 0:
         return False
-    if prev and prev > 0:
-        for r in rs:
-            if abs(last - round(prev * (1 + r), 2)) <= 0.011:
-                return True
-    if chg is None:
+    if abs(last - high) > 0.005 or abs(last - ceiling) > 0.005:
         return False
-    for r in rs:
-        if r < 0.10:
-            continue
-        if (r * 100 - 0.5) <= chg <= (r * 100 * 1.2 + 0.5):
-            return True
-    return False
+    r = (ceiling - prev) / prev
+    return chg >= (r * 100 - 0.6)
 
 
-def is_dt(prev, last, low, chg, rs):
-    """与 is_zt 对称的收盘跌停判定。"""
-    if last is None or low is None or abs(last - low) > 0.011:
+def is_dt(prev, last, low, chg, floor):
+    """收盘跌停：只用行情源官方跌停价 f[48]；与 is_zt 对称。
+    旧版用 rates() 推算理论价 + 0.011 元容差，在 1 元附近低价股上 ≈1% 跌幅，
+    会把 -3%~-8% 的票误判成 5cm/10cm 跌停（2026-12-17 校准）。"""
+    if any(x is None for x in (prev, last, low, chg, floor)) or prev <= 0:
         return False
-    if prev and prev > 0:
-        for r in rs:
-            if abs(last - round(prev * (1 - r), 2)) <= 0.011:
-                return True
-    if chg is None:
+    if abs(last - low) > 0.005 or abs(last - floor) > 0.005:
         return False
-    for r in rs:
-        if r < 0.10:
-            continue
-        if -(r * 100 * 1.2 + 0.5) <= chg <= -(r * 100 - 0.5):
-            return True
-    return False
+    r = (prev - floor) / prev
+    return chg <= -(r * 100 - 0.6)
 
 
 def strength(rows, i):
@@ -147,10 +134,9 @@ def main():
                 red += 1
             elif chg < 0:
                 green += 1
-        rs = rates(c)
-        if is_zt(r.get('prev'), r.get('last'), r.get('high'), chg, rs):
+        if is_zt(r.get('prev'), r.get('last'), r.get('high'), chg, r.get('ceiling')):
             up += 1
-        if is_dt(r.get('prev'), r.get('last'), r.get('low'), chg, rs):
+        if is_dt(r.get('prev'), r.get('last'), r.get('low'), chg, r.get('floor')):
             dn += 1
         money += (r.get('amount_wan') or 0) / 1e4      # 万元 → 亿元
     money = round(money, 2)
