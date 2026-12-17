@@ -21,6 +21,8 @@ import data_source as DS  # noqa: E402
 
 CFG = os.path.join(HERE, 'config.json')
 EXT = os.path.join(DATA, 'ext_market.json')
+DTF = os.path.join(DATA, 'ext_dt.json')
+DT_WIN = 10   # 逐票跌停名单云端保留近 10 个交易日，供前端补齐本地被清的增量
 
 
 def log(m):
@@ -125,6 +127,7 @@ def main():
     # 3) 统计
     up = dn = red = green = 0
     money = 0.0
+    dt_list = []
     for c, r in snap.items():
         chg = r.get('chg')
         if chg is None and r.get('prev'):
@@ -138,6 +141,7 @@ def main():
             up += 1
         if is_dt(r.get('prev'), r.get('last'), r.get('low'), chg, r.get('floor')):
             dn += 1
+            dt_list.append(c)
         money += (r.get('amount_wan') or 0) / 1e4      # 万元 → 亿元
     money = round(money, 2)
     ratio = round(red / max(1, red + green) * 100, 2)
@@ -164,6 +168,20 @@ def main():
     ext['meta'].update({'end': day, 'days': len(rows),
                         'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
                         'last_update_source': '腾讯行情批量快照（公开源）'})
+    # 逐票跌停名单增量：前端判定版本升级/本地增量被清时，从这里补回历史日名单
+    dt_obj = {'calcVer': 'limitprice2', 'source': '腾讯行情批量快照·官方跌停价 f[48]',
+              'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
+              'dt': {}, 'approx': {}}
+    if os.path.exists(DTF):
+        try: dt_obj.update(json.load(open(DTF, encoding='utf-8')))
+        except Exception: pass
+    dt_obj['dt'][day] = sorted(dt_list)
+    dt_obj['dt'] = dict(sorted(dt_obj['dt'].items())[-DT_WIN:])
+    dt_obj['approx'] = {k: v for k, v in (dt_obj.get('approx') or {}).items() if k in dt_obj['dt']}
+    dt_obj['generated'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+    atomic(DTF, dt_obj)
+    log('逐票跌停名单 %s：%d 家（云端保留近 %d 日）' % (day, len(dt_list), len(dt_obj['dt'])))
+
     atomic(EXT, ext)
     last = rows[-1]
     log('完成：%s 量能 %.2f 亿 / 变化 %+.2f 亿 (%+.2f%%) / 综合强度 %d'

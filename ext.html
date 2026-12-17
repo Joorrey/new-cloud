@@ -152,6 +152,8 @@ function pgDt(){const days=Object.keys(DT).sort().reverse();
  h+='<div class="sum"><div>日期<b>'+d+'</b></div><div>收盘跌停<b>'+list.length+'</b>家</div>'+
   (DT_EXST?'<div>已剔除 ST<b>'+(all.length-list.length)+'</b>只</div>':'')+
   '<div>当日涨停<b>'+(mk[1]||'—')+'</b></div><div>市场跌停<b>'+(mk[2]||'—')+'</b></div><div>上涨占比<b>'+(mk[5]||'—')+'%</b></div></div>';
+ const ap=(window.__DT_APPROX||{})[d];
+ if(ap)h+='<div class="hint">本日名单为<b>历史回溯近似口径</b>：'+esc(ap)+'。云端逐票名单由 update_ext.py 每日追加，名单口径以 data/ext_dt.json 为准。</div>';
  h+='<div class="scroll"><table><thead><tr><th class="l">#</th><th class="l">名称</th><th class="l">代码</th><th class="l">板块</th><th class="l">地域</th><th>连跌板</th><th>区间跌停天数</th></tr></thead><tbody>';
  list.map(c=>({c,s:dtSegAt(c,d)})).sort((a,b)=>b.s-a.s).forEach((r,i)=>{h+='<tr><td class="l">'+(i+1)+'</td><td class="l link" onclick="CUR=\''+r.c+'\';TAB=\'stock\';renderTabs();render()">'+esc(nm(r.c))+'</td><td class="l mute">'+r.c+'</td><td class="l">'+esc(ind(r.c))+'</td><td class="l">'+esc(area(r.c))+'</td><td>'+r.s+'</td><td>'+(DS[r.c]||0)+'</td></tr>';});
  h+='</tbody></table></div></div>';
@@ -211,7 +213,8 @@ function pgNote(){const m=D.meta;return '<div class="card"><h3>口径说明</h3>
  '⑤d3 <b>资金流每日自动更新（同口径硬约束）</b>：分档净额（主力/超大单/大单/中单/小单）没有浏览器可直连的公开 CORS 接口（腾讯 ff_ 已下线；东财系在部分网络 502/403；新浪 qsfx_zjlrqs 虽可达但 netamount/r0_net 与 westock MainNetFlow 数值与符号都不一致）。<b>只有 westock fund flow 与内嵌 5 档净额同口径</b>，所以 <code>data/ext_fund.json</code> 必须由同口径源生成：云端 <b>update_fund.py</b> 依次找仓库 <code>bin/westock</code> → 系统 PATH；找不到就明确跳过、绝不写异口径或空值。本页同步时从已配置 Pages 地址或同源目录拉取，<b>先校验 source 含 westock/内嵌扩展库</b> 才合并进各股近5个交易日滚动序列（新一日进、最老一日出）、重算主力净额并推进「明细快照 / 资金流明细」日期；异口径直接跳过并写日志。若文件 end 落后于情绪序列，日志会写「资金流明细落后 N 个交易日」及解决指引。增量存浏览器本地、刷新自动恢复。<br>'+
  '⑤e <b>剔除 ST</b>：「跌停梯队」当日名单与「区间跌停次数 Top25」<b>各有一个独立开关</b>，按<b>行情源当前简称</b>含 ST 判定（内嵌快照统计 ST/*ST 共 190 只；期间戴帽/摘帽以最新简称为准），勾选后分别过滤当页名单与榜单；基准不影响「个股扩展」页与历史判定，区间终点随跌停梯队日更滚动。<br>'+
  '⑤f <b>跌停判定校准（2026-12-17）</b>：旧版用 <code>rates()</code> 推算理论跌停价并遍历 .05 档、容差 ±0.011 元 —— 在 1 元附近的低价股上 0.011 元≈1% 跌幅，会把 -3.74%~-8.54% 的票误判成「5cm/10cm 跌停」（12-17 曾把 37 家算成跌停，实际为 25 家）。现改为<b>只用行情源官方跌停价</b>：<code>收盘=最低</code>(容差 .005) 且 <code>收盘≈f[48]</code>(容差 .005) 且 <code>涨跌幅 ≤ -(档位×100-0.6)</code>，涨停对称用 f[47]。ST 判定改用行情源<b>当前简称</b>（如「晶华微」已更名为「*ST晶华」不再漏判）。本地旧增量会按判定版本号自动清除并重算当日。<br>'+
- '⑥ 覆盖范围：'+esc(m.start)+' ~ '+esc(dlEnd())+'，'+TD.length+' 个交易日；跌停记录 '+m.dt_total+' 条；资金流重点票 '+m.fund_stocks+' 只（近 '+m.recent_days+' 个交易日滚动，'+fundDayCount()+' 条明细）；分时重点票 '+m.minute_stocks+' 只。<br>'+
+'⑤g <b>逐票跌停名单补齐（2026-12-17 二次修正）</b>：判定版本升级时只清「情绪序列行」，<b>不再删除逐票名单增量</b>；当日名单由主同步按官方跌停价覆盖，历史日名单从 <code>data/ext_dt.json</code> 补齐（云端由 <code>update_ext.py</code> 每日追加、滚动保留近 10 日）。日志弹窗有「同步跌停名单」按钮。旧版曾把 12-16 名单连同增量一起清掉、而云端备选 ext_market.json 只含情绪序列不含逐票名单，导致跌停梯队下拉缺 12-16 一天；12-16 名单现以<b>历史日 K 回溯·官方档位近似</b>回填并标注，当日官方跌停价快照不可回溯。<br>'+
+  '⑥ 覆盖范围：'+esc(m.start)+' ~ '+esc(dlEnd())+'，'+TD.length+' 个交易日；跌停记录 '+m.dt_total+' 条；资金流重点票 '+m.fund_stocks+' 只（近 '+m.recent_days+' 个交易日滚动，'+fundDayCount()+' 条明细）；分时重点票 '+m.minute_stocks+' 只。<br>'+
  '⑦ <b>不构成投资建议</b>；公开接口可能变更或延迟，以交易所官方为准。</div></div>';}
 /* ============ 独立版同步引擎（默认腾讯行情批量快照 / GitHub 云端备选 / 同款日志） ============ */
 const JMExtSync=(function(){
@@ -219,6 +222,7 @@ const JMExtSync=(function(){
   const BATCH=400, CONC=6;
   const CALC_VER='limitprice2';   /* 涨跌停判定口径版本：变更时重刷本地直算增量 */
   let needCloudRebuild=false;
+  const DT_URL='data/ext_dt.json';
   const state={source:'腾讯行情·批量快照',lastSync:null,result:'尚未同步',syncing:false,
     offline:false,cloudUrl:'',quoteBase:'',auto:true,intervalMin:30,closeAfter:'150000',gaps:[],
     quoteDate:null,quoteTime:null};
@@ -364,13 +368,14 @@ const JMExtSync=(function(){
     let o=null;
     try{ o=JSON.parse(localStorage.getItem(INC)||'null'); }catch(e){ o=null; }
     /* 判定口径升级：旧版用理论价推算+5cm档兜底，低价股会把 -3%~-8% 误判为跌停。
-       清掉本地「直算增量」让主同步按官方涨跌停价重算当日，再从云端备选补齐历史序列。*/
+       只清「情绪序列行」让主同步/云端按新口径重算；逐票名单 dt 一律保留 ——
+       当日名单由主同步 applyDtDay 覆盖为官方价判定结果，历史日名单由 ext_dt.json 覆盖，
+       拿不到云端名单时至少保留旧口径名单，绝不凭空缺掉一个交易日。*/
     if(o&&o.calcVer!==CALC_VER){
       const end0=MK.length?MK[MK.length-1][0]:'';
       if(o.rows)o.rows=o.rows.filter(r=>r&&r[0]&&r[0]<=end0);
-      if(o.dt)for(const d in o.dt)if(d>DT_END0)delete o.dt[d];
       needCloudRebuild=true;
-      log('涨跌停判定已升级为行情源官方涨停价/跌停价：清除本地直算增量待重算（旧版理论价推算在低价股上误判过跌停）');
+      log('涨跌停判定已升级为行情源官方涨停价/跌停价：清除本地直算情绪行待重算；逐票名单保留并待 ext_dt.json 覆盖（旧版理论价推算在低价股上误判过跌停）');
     }
     if(o&&o.rows&&o.rows.length){
       const end0=MK.length?MK[MK.length-1][0]:'';
@@ -432,9 +437,39 @@ const JMExtSync=(function(){
         +'；云端备选仅含市场情绪序列，跌停梯队名单需腾讯行情批量快照直算');
       state.lastSync=new Date().toISOString();calcGaps();
       if(TAB==='market'||TAB==='note'||TAB==='dt')render();
-      emit();await syncFund(false);return true;}catch(e){}}
+      emit();await syncDt(false);await syncFund(false);return true;}catch(e){}}
     log('云端备选暂不可用，已用'+(state.offline?'内嵌快照':'腾讯行情批量快照'));
     if(manual)msg('云端备选同步失败：检查地址 / 网络','warn2');
+    return false;}
+  /* ---- 逐票跌停名单：data/ext_dt.json 补齐「本地增量被清」造成的历史日缺口 ---- */
+  let DT_APPROX={};
+  async function syncDt(manual){
+    const urls=[];
+    if(state.cloudUrl)urls.push(state.cloudUrl.replace(/\/+$/,'')+'/'+DT_URL);
+    if(/^https?:$/.test(location.protocol)){
+      try{urls.push(new URL('./'+DT_URL,location.href).href)}catch(e){}}
+    if(!urls.length){if(manual)log('未配置云端地址：逐票跌停名单需同源 data/ext_dt.json 或 Pages 地址');return false;}
+    for(const u of urls){try{
+      const r=await fetch(u+(u.indexOf('?')>=0?'&':'?')+'_t='+Date.now(),{cache:'no-store'});
+      if(!r.ok)continue;const j=await r.json();
+      if(!j||!j.dt)continue;
+      let add=0,fix=0;const got=[];
+      for(const d in j.dt){
+        if(d<=DT_END0||!Array.isArray(j.dt[d]))continue;
+        const L=j.dt[d];
+        if(DT[d]&&DT[d].length===L.length&&DT[d].every((x,i)=>x===L[i]))continue;
+        const had=!!DT[d];
+        pushTradingDay(d);DT[d]=L;dtInc[d]=L;got.push(d);
+        if(had)fix++;else add++;
+      }
+      DT_APPROX=j.approx||{};window.__DT_APPROX=DT_APPROX;
+      if(got.length){rebuildDtIndex();saveInc();calcGaps();
+        if(TAB==='dt'||TAB==='note')render();emit();}
+      else if(TAB==='dt')render();
+      log('逐票跌停名单已'+(got.length?'补齐 '+got.length+' 日（新增 '+add+' / 覆盖 '+fix+'：'+got.sort().join('、')+'）':'核对完成，本地已是最新')
+        +(DT_APPROX[got[0]]?'；其中含历史回溯近似口径日':'')+'，来源 '+u);
+      return true;}catch(e){}}
+    if(manual)log('逐票跌停名单不可用：检查 data/ext_dt.json 或云端地址');
     return false;}
   /* ---- 分时衍生指标：默认浏览器直连腾讯 5 分钟 K 线（不依赖 GitHub 云端） ---- */
   const M5BASE='https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=';
@@ -647,6 +682,7 @@ const JMExtSync=(function(){
         +state.gaps[state.gaps.length-1]+'）。配置云端自动更新包（备选）可一次补齐');
       if(TAB==='market'||TAB==='note'||TAB==='dt')render();
       state.syncing=false;emit();
+      await syncDt(false);              /* 补齐历史日逐票名单（含本地增量被清的日期） */
       await syncFund(false);            /* 资金流明细与明细快照日期同步 */
       return {ok:true,msg:state.result,changed:true,date:date,zt:up};
     }catch(e){
@@ -660,7 +696,7 @@ const JMExtSync=(function(){
   function startAuto(){stopAuto();if(!state.auto)return;
     timer=setInterval(()=>sync(false),state.intervalMin*60*1000);}
   function boot(){loadCfg();restore();emit();
-    setTimeout(()=>sync(false),900);startAuto();
+    setTimeout(()=>sync(false),900);setTimeout(()=>syncDt(false),1600);startAuto();
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync(false)});}
   /* ---- 日志端口：与独立版电脑「设置 · 独立版同步」同款运行状态 + 同步日志 ---- */
   function statusRows(){const s=snapshot();return [
@@ -680,6 +716,7 @@ const JMExtSync=(function(){
         <button onclick="JMExtSync.doCloud()">从云端备选同步</button>
         <button onclick="JMExtSync.doFund()">同步资金流明细</button>
         <button onclick="JMExtSync.doMinute()">同步分时指标</button>
+        <button onclick="JMExtSync.doDt()">同步跌停名单</button>
         <button onclick="JMExtSync.clearInc()">清空本地增量</button>
         <button onclick="JMExtSync.clearLog()">清空日志</button></div></div>
      <div class="block"><h4>自动检查</h4>
@@ -707,6 +744,7 @@ const JMExtSync=(function(){
   function doSync(){sync(true);setTimeout(refreshLog,900)}
   function doFund(){syncFund(true).then(()=>setTimeout(refreshLog,400))}
   function doMinute(){syncMinute(true).then(()=>setTimeout(refreshLog,400))}
+  function doDt(){syncDt(true).then(()=>setTimeout(refreshLog,400))}
   function doCloud(){syncCloud(true).then(()=>setTimeout(refreshLog,400))}
   function saveSettings(){const a=document.getElementById('saAuto'),i=document.getElementById('saInt'),
     c=document.getElementById('saClose'),u=document.getElementById('saCloud');
@@ -720,7 +758,7 @@ const JMExtSync=(function(){
   function clearInc(){try{localStorage.removeItem(INC)}catch(e){}
     log('已清空本地增量');openLog();}
   function clearLog(){try{localStorage.removeItem(LOG)}catch(e){}openLog()}
-  return {state,snapshot,log,getLog,sync,syncCloud,syncFund,syncMinute,boot,emit,openLog,closeLog,doSync,doFund,doMinute,doCloud,
+  return {state,snapshot,log,getLog,sync,syncCloud,syncFund,syncMinute,syncDt,boot,emit,openLog,closeLog,doSync,doFund,doMinute,doDt,doCloud,
     saveSettings,clearInc,clearLog,statusRows,settingsHTML};
 })();
 
