@@ -101,7 +101,8 @@ def westock_cli(codes, day):
     out = {}
     F = ['MainNetFlow', 'JumboNetFlow', 'BlockNetFlow', 'MidNetFlow',
          'SmallNetFlow', 'MainInFlow', 'MainOutFlow', 'ClosePrice']
-    bs = [codes[i:i + 20] for i in range(0, len(codes), 20)]
+    # westock CLI 硬限制：一次最多 10 个代码（20 会 rc=1「一次最多查询 10 个代码」导致整批静默失败）
+    bs = [codes[i:i + 10] for i in range(0, len(codes), 10)]
 
     def one(b):
         try:
@@ -118,7 +119,7 @@ def westock_cli(codes, day):
                 for x in (((e or {}).get('data') or {}).get('data') or []):
                     if (x.get('date') or x.get('EndDate')) != day:
                         continue
-                    o[c] = [day] + [int(float(x.get(f) or 0)) for f in F[:-1]] + [round(float(x.get('ClosePrice') or 0), 2)]
+                    o[c] = [day] + [int(float(x.get(f) or 0)) for f in F]
             return o
         except Exception:
             return {}
@@ -152,28 +153,7 @@ def main():
     if stime and len(stime) == 6 and stime < close_after:
         log('跳过：行情时间戳 %s 早于收盘时刻 %s（未收盘不写入）' % (stime, close_after))
         return {'ok': False, 'reason': 'NOT_CLOSED'}
-    if day == ext['end'] and not a.force:
-        # 同日精度自检：旧脚本把 westock 的 ClosePrice 整数化（9.48→9），
-        # 这里用腾讯收盘快照直接校准已落盘的同日行，不必重拉 920 只 westock 明细。
-        try:
-            snap, info = DS.fetch_tencent(list(ext['rows'].keys()), batch_size=400, workers=8, timeout=120)
-            fixed = 0
-            for c, r in snap.items():
-                row = ext['rows'].get(c)
-                if row and r.get('last') and abs(float(row[8] or 0) - float(r['last'])) > 0.005:
-                    row[8] = float(r['last'])
-                    fixed += 1
-            if fixed:
-                ext['generated'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-                atomic(EXT, ext)
-                log('已校准同日收盘价 %d/%d 只（腾讯收盘快照，两位小数）；generated 已更新，前端会自动重刷该日明细'
-                    % (fixed, len(ext['rows'])))
-            else:
-                log('资金流数据已是最新（%s）；收盘价精度自检通过（%d 只）' % (ext['end'], len(ext['rows'])))
-        except Exception as ex:
-            log('资金流数据已是最新（%s）；收盘价精度自检失败：%s' % (ext['end'], ex))
-        return {'ok': True, 'reason': 'ALREADY_LATEST', 'day': ext['end'], 'calibrated': True}
-    if day < ext['end']:
+    if day < ext['end'] or (day == ext['end'] and not a.force):
         log('资金流数据已是最新（%s）' % ext['end'])
         return {'ok': True, 'reason': 'ALREADY_LATEST', 'day': ext['end']}
     log('资金流增量落后：ext_fund.json 停在 %s，行情已到 %s' % (ext['end'], day))
@@ -181,26 +161,31 @@ def main():
     # 2) 只取同口径源；异口径（东财/新浪）数值与内嵌 MainNetFlow 不同，禁止混入
     rows, _ = westock_cli(codes, day)
     if not rows:
-        log('跳过：未找到同口径 westock 源（仓库 bin/westock 或系统 PATH 均无）。'
-            '东方财富/新浪为异口径，为保持历史一致性不写入。'
-            '解决：把 westock 静态二进制放到仓库 bin/ 目录，或本地生成 ext_fund.json 后上传。')
-        return {'ok': False, 'reason': 'NO_SAME_CALIBER_SOURCE'}
+        exe = westock_exe()
+        if not exe:
+            log('跳过：未找到同口径 westock 源（仓库 bin/westock 或系统 PATH 均无）。'
+                '东方财富/新浪为异口径，为保持历史一致性不写入。'
+                '解决：把 westock 静态二进制放到仓库 bin/ 目录，或本地生成 ext_fund.json 后上传。')
+            return {'ok': False, 'reason': 'NO_SAME_CALIBER_SOURCE'}
+        log('跳过：已找到 westock（%s）但当日未取到任何分档净额，检查 CLI 版本 / 批次上限 / 网络。'
+            '东方财富/新浪为异口径，为保持历史一致性不写入。' % exe)
+        return {'ok': False, 'reason': 'WESTOCK_EMPTY'}
     if len(rows) < len(codes) * 0.5:
         log('跳过：同口径资金流覆盖不足 %d/%d，不写脏数据' % (len(rows), len(codes)))
         return {'ok': False, 'reason': 'COVERAGE_TOO_LOW'}
     src = 'westock fund flow（同口径）'
 
     # 3) 收盘价兜底（腾讯批量快照，与前端主源同源）
-    # 收盘价一律以腾讯收盘快照校准（westock 的 ClosePrice 会被整数化，如 9.48→9）
-    try:
-        snap, info = DS.fetch_tencent(list(rows.keys()), batch_size=400, workers=8, timeout=120)
-        n = 0
-        for c, r in snap.items():
-            if c in rows and r.get('last'):
-                rows[c][8] = float(r['last']); n += 1
-        log('收盘价校准 %d/%d 只（腾讯收盘快照）' % (n, len(rows)))
-    except Exception as ex:
-        log('收盘价校准失败：%s' % ex)
+    miss = [c for c, r in rows.items() if not r[8]]
+    if miss:
+        try:
+            snap, info = DS.fetch_tencent(miss, batch_size=400, workers=8, timeout=120)
+            for c, r in snap.items():
+                if c in rows and r.get('last'):
+                    rows[c][8] = float(r['last'])
+            log('收盘价兜底 %d/%d 只' % (len(snap), len(miss)))
+        except Exception as ex:
+            log('收盘价兜底失败：%s' % ex)
 
     ext.update({'end': day, 'generated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
                 'source': src, 'rows': rows})
