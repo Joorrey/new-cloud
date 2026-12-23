@@ -3,16 +3,17 @@ name: 每日收盘后自动更新行情数据
 on:
   schedule:
     # GitHub Actions 的 cron 一律按 UTC 解析；北京时间 = UTC + 8。
-    # A 股 15:00 收盘，这里改成收盘后 5 分钟：
-    #   北京 15:05 = UTC 07:05  → 主跑（收盘价已定稿）
-    #   北京 15:35 = UTC 07:35  → 兜底重跑（首次若行情源未定稿 / 网络抖动 / Actions 排队超时）
-    # 周一至周五；节假日由脚本内交易日历 + 行情日期探针复核，不会误写。
-    # 想要 15:00 整就把第一行改成：cron: '0 7 * * 1-5'
+    # 原版只有 15:05 / 15:35 两次（UTC 7:05 / 7:35）。免费版 schedule 有排队延迟，
+    # 实测常推迟到当天 21:46~23:16 甚至次日 01:08 才触发。加密到多个整点时点，
+    # 脚本幂等（已是最新时 2 秒跳过），哪个先触发哪个补数据，成本极低。
+    #   北京 15:05 / 15:35 / 16:05 / 17:05 / 19:05
     - cron: '5 7 * * 1-5'
     - cron: '35 7 * * 1-5'
+    - cron: '5 8 * * 1-5'
+    - cron: '5 9 * * 1-5'
+    - cron: '5 11 * * 1-5'
   workflow_dispatch:
 
-# 两次定时任务若排队撞车，串行执行，避免同时 push 冲突
 concurrency:
   group: jiumen-daily-data
   cancel-in-progress: false
@@ -35,7 +36,6 @@ jobs:
         run: pip install -r requirements.txt || echo "akshare 安装失败，将自动使用零依赖腾讯源"
 
       - name: 拉取最新收盘快照并判定涨停
-        # 取不到数据（休市 / 接口异常）时不报错，保持原数据不变
         run: python update.py || echo "本次无新增交易日或行情源不可用，保持原数据"
 
       - name: 重算七板梯队
@@ -45,15 +45,13 @@ jobs:
         run: python make_bundle.py
 
       - name: 更新市场情绪 / 量能 / 综合强度
-        # 同源腾讯收盘快照，追加当日一行并刷新量能变化与强度；未收盘自动跳过
         run: python update_ext.py || echo "本次未产生扩展数据更新，保持原数据"
 
       - name: 更新资金流重点票池当日分档净额
-        # 生成 data/ext_fund.json；多源降级，全失败则跳过不写空值
+        # update_fund.py 跳过时 sys.exit(0)，workflow 全绿但数据不动；后面的校验步骤会显黄提示
         run: python update_fund.py || echo "本次资金流源不可用，保持原增量"
 
       - name: 滚动更新近5个交易日分时衍生指标
-        # 生成 data/ext_minute.json；腾讯5分钟K线，覆盖不足或未定稿则跳过
         run: python update_minute.py || echo "本次分时源不可用，保持原增量"
 
       - name: 提交更新
@@ -67,3 +65,31 @@ jobs:
             git commit -m "data: 自动更新 $(date -u +%F)"
             git push
           fi
+
+      - name: 数据完整性校验（落后即显黄）
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          core = json.load(open('data/core_data.json'))
+          bundle = json.load(open('data/bundle.json'))
+          fund = json.load(open('data/ext_fund.json'))
+          minute = json.load(open('data/ext_minute.json'))
+          market = json.load(open('data/ext_market.json'))
+          end = bundle['meta']['end']
+          items = {'bundle': end, 'core_td': core['trading_days'][-1],
+                   'core_meta_end': core['meta']['end'], 'ext_market': market['meta']['end'],
+                   'ext_minute': minute['end'], 'ext_fund': fund['end']}
+          for k, v in items.items():
+              print('%s: %s' % (k, v))
+          bad = ['%s=%s' % (k, v) for k, v in items.items() if v < end]
+          if bad:
+              print('::warning::以下数据落后于 bundle 截止 %s：%s；资金流若在名单内，'
+                    '多半是 Actions 境外主机上 bin/westock 取数为空（WESTOCK_EMPTY）静默跳过，'
+                    '需境内运行 python update_fund.py 生成后上传，或改用自托管 runner'
+                    % (end, ', '.join(bad)))
+              # 想让整次 workflow 变红并收到通知，取消下一行注释：
+              # raise SystemExit(1)
+          else:
+              print('全部增量文件已对齐 %s' % end)
+          PY
