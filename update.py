@@ -103,7 +103,10 @@ def write_status(st):
 
 
 def next_tick(cfg, now=None):
-    now = now or datetime.datetime.now()
+    # Actions runner 为 UTC；更新时刻按 config 的北京时间语义显示，避免「下次更新 15:05」
+    # 被误解为 UTC 15:05（北京 23:05）。
+    now = now or (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+                  .replace(tzinfo=None))
     hh, mm = [int(x) for x in cfg['update_time'].split(':')]
     t = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     if t <= now:
@@ -245,6 +248,9 @@ def do_update(cfg, force=False, full=False):
             td = sorted(set(td))
             td_index = {d: i for i, d in enumerate(td)}
             core['trading_days'] = td
+            # meta.end 与交易日历同步（旧版一直停在 2026-12-15，前端/日志的「数据截止」会误显示旧日）
+            try: core['meta']['end'] = td[-1]
+            except Exception: pass
             core['zt'] = zt
             core['daily'] = {d: sorted(v) for d, v in sorted(daily.items())}
             core['segments'] = rebuild_segments(zt, td_index)
