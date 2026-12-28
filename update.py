@@ -44,9 +44,19 @@ def limit_rates(code):
     return [0.10, 0.05]
 
 
-def is_zt(prev, last, high, chg, rates):
-    """与历史回测（2026-12-14 补齐版）完全一致的收盘封板判定。"""
-    if last is None or high is None or abs(last - high) > 0.011:
+def is_zt(prev, last, high, chg, rates, ceiling=None):
+    """与历史回测（2026-12-14 补齐版）一致的收盘封板判定；官方涨停价优先。
+
+    2026-12-28 校准：ST能特 sz002102 收 2.29、最高 2.30、涨幅 5.05%，
+    旧口径按 prev*1.05=2.29 命中「5cm 理论价」误判涨停，而行情源官方
+    涨停价 f[47] 实为 2.40（10cm），当日并未涨停。有官方价时严格按
+    官方价 + 半分钱容差判定，不再遍历理论档位。
+    """
+    if last is None or high is None:
+        return False
+    if ceiling is not None and ceiling > 0:
+        return abs(last - ceiling) <= 0.005 and abs(last - high) <= 0.005
+    if abs(last - high) > 0.011:
         return False
     if prev and prev > 0:
         for r in rates:
@@ -218,6 +228,21 @@ def do_update(cfg, force=False, full=False):
                 for w in warnings:
                     log('  ! ' + w)
 
+                # 3.5) 官方涨停价补齐：akshare / CSV 主源不含 f[47]，
+                #       用一次腾讯批量快照补 ceiling（约 14 批、1 秒内），
+                #       避免按理论 5cm/10cm 档位猜测造成 ST 票误判。
+                n_noceil = sum(1 for c, r in bars.items() if r.get('ceiling') is None)
+                if n_noceil > len(bars) * 0.5:
+                    try:
+                        ceil_bars, _ = DS.fetch_tencent(codes, batch_size=400, workers=8)
+                        for c, r in ceil_bars.items():
+                            if c in bars and r.get('ceiling') is not None:
+                                bars[c]['ceiling'] = r['ceiling']
+                        log('官方涨停价补齐：%d/%d 只（腾讯 f[47]）' %
+                            (sum(1 for r in bars.values() if r.get('ceiling') is not None), len(bars)))
+                    except Exception as e:
+                        log('官方涨停价补齐失败，回退理论价：%s' % e)
+
                 # 4) 判定涨停 + 刷新收盘价
                 hit, covered = [], 0
                 for c, rec in bars.items():
@@ -227,7 +252,7 @@ def do_update(cfg, force=False, full=False):
                     if rec.get('last') is not None:
                         last_price[c] = rec['last']
                     if is_zt(rec.get('prev'), rec.get('last'), rec.get('high'),
-                             rec.get('chg'), limit_rates(c)):
+                             rec.get('chg'), limit_rates(c), rec.get('ceiling')):
                         hit.append(c)
                 hit = sorted(set(hit))
                 if covered < len(codes) * 0.85:
