@@ -12,9 +12,9 @@ on:
     - cron: '5 8 * * 1-5'
     - cron: '5 9 * * 1-5'
     - cron: '5 11 * * 1-5'
- repository_dispatch:
+repository_dispatch:
     types: [daily-update]
-  workflow_dispatch:
+workflow_dispatch:
 
 concurrency:
   group: jiumen-daily-data
